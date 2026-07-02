@@ -43,12 +43,29 @@ copié de `~/code/aclemen1/rstudio-cli`. VCS : **jj** (jamais git directement).
 - `HIVER_MIN_INTERVAL_MS` / `HIVER_RETRY_BASE_MS` : accélérer throttle/backoff.
 - `HIVER_LIVE_TESTS=1` + `HIVER_API_KEY` : tests live (lecture seule uniquement).
 
-## Préflight avant release
-
-```sh
-cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
-```
+## Release (repo CLI → tap Homebrew)
 
 Version : `Cargo.toml` est la source unique (`env!("CARGO_PKG_VERSION")`).
 Tout changement non trivial d'un skill embarqué justifie un bump de version
-(lockstep binaire ↔ skill). Tag `v<version>` déclenche la release GitHub.
+(lockstep binaire ↔ skill).
+
+1. Préflight : `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+2. Bump `version` dans `Cargo.toml`, `cargo build` (met à jour Cargo.lock), commit jj, push.
+3. Tag : `git tag v<X.Y.Z> <commit> && git push origin v<X.Y.Z>` (seule
+   exception git autorisée). Le workflow Release build 4 targets et publie
+   les tarballs. NB : plus de runners macOS Intel — `x86_64-apple-darwin`
+   est compilé sur `macos-latest` (ARM).
+4. Tap `aclemen1/homebrew-tap`, fichier `Formula/hiver-cli.rb` — via l'API
+   GitHub, pas de clone local :
+
+   ```sh
+   # sha256 des 4 tarballs
+   gh release download v<X.Y.Z> --repo aclemen1/hiverhq-cli && shasum -a 256 *.tar.gz
+   # bump version + 4 sha256 + version du `test do`, puis :
+   file_sha=$(gh api repos/aclemen1/homebrew-tap/contents/Formula/hiver-cli.rb --jq '.sha')
+   gh api --method PUT repos/aclemen1/homebrew-tap/contents/Formula/hiver-cli.rb \
+     --field message="chore: bump hiver-cli to X.Y.Z" \
+     --field content="$(base64 -i hiver-cli.rb)" --field sha="$file_sha"
+   ```
+
+5. Vérifier : `brew update && brew upgrade hiver-cli && hiver version && brew test hiver-cli`.
