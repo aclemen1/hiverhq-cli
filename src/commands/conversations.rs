@@ -1,0 +1,461 @@
+//! `hiver conversations ...` — list, get, update, and the single-purpose
+//! sugar verbs (close/open/pend/assign/tag/untag) that all wrap
+//! PATCH /inboxes/{inbox_id}/conversations/{conversation_id}.
+
+use clap::Subcommand;
+use serde_json::{Value, json};
+
+use crate::commands::Ctx;
+use crate::error::CliError;
+use crate::output::Reply;
+use crate::pagination::{PAGE_PARAMS, PageArgs, fetch_list};
+use crate::schema::{ActionSpec, ErrorSpec, ExampleSpec, ParamKind, ParamSpec};
+
+const CONV_ID: ParamSpec = ParamSpec {
+    name: "conversation_id",
+    kind: ParamKind::String,
+    required: true,
+    default: None,
+    allowed: &[],
+    description: "Hiver conversation id OR Gmail thread id (both accepted).",
+};
+
+const NO_INBOX: ErrorSpec = ErrorSpec {
+    kind: "user_error",
+    when: "No inbox resolved (flag/env/config).",
+};
+
+const NOT_FOUND: ErrorSpec = ErrorSpec {
+    kind: "api_error",
+    when: "Unknown conversation id (HTTP 404).",
+};
+
+pub const ACTIONS: &[ActionSpec] = &[
+    ActionSpec {
+        category: "conversations",
+        name: "list",
+        summary: "List conversations in the inbox.",
+        description: "Paginated. Conversations carry {id, status, assignee, tag_ids, \
+                      gmail_thread_id, private_permalink, public_permalink}. The Gmail \
+                      thread ids are scoped to the shared mailbox's source user and can \
+                      be fed back into `conversations get`.",
+        params: PAGE_PARAMS,
+        examples: &[
+            ExampleSpec {
+                cmd: "hiver conversations list --inbox 343",
+                explanation: "First page of conversations.",
+            },
+            ExampleSpec {
+                cmd: "hiver conversations list --sort-order desc --limit 50",
+                explanation: "50 most recent (default inbox).",
+            },
+        ],
+        returns: "{results: [Conversation], pagination: {next_page}}",
+        errors: &[NO_INBOX],
+        http: Some(("GET", "/inboxes/{inbox_id}/conversations")),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "get",
+        summary: "Get one conversation (accepts Hiver id or Gmail thread id).",
+        description: "Returns the full conversation including messages with their Gmail \
+                      message ids — needed by `drafts create`.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations get 234232 --inbox 343",
+            explanation: "Fetch one conversation.",
+        }],
+        returns: "Conversation (full, with messages)",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some(("GET", "/inboxes/{inbox_id}/conversations/{conversation_id}")),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "update",
+        summary: "Update status / assignee / tags of a conversation (combinable).",
+        description: "The general form behind the sugar verbs. At least one of --status, \
+                      --assignee, --apply-tags, --remove-tags is required; they can be \
+                      combined into a single API call (counts once against the rate limit).",
+        params: &[
+            CONV_ID,
+            ParamSpec {
+                name: "--status",
+                kind: ParamKind::Enum,
+                required: false,
+                default: None,
+                allowed: &["open", "close", "pending"],
+                description: "New status ('closed' is accepted as an alias of 'close'; \
+                              the API also reports the state as 'close').",
+            },
+            ParamSpec {
+                name: "--assignee",
+                kind: ParamKind::String,
+                required: false,
+                default: None,
+                allowed: &[],
+                description: "Assignee email (must be an inbox member — see `users search`).",
+            },
+            ParamSpec {
+                name: "--apply-tags",
+                kind: ParamKind::String,
+                required: false,
+                default: None,
+                allowed: &[],
+                description: "Comma-separated tags to apply.",
+            },
+            ParamSpec {
+                name: "--remove-tags",
+                kind: ParamKind::String,
+                required: false,
+                default: None,
+                allowed: &[],
+                description: "Comma-separated tags to remove.",
+            },
+        ],
+        examples: &[
+            ExampleSpec {
+                cmd: "hiver conversations update 234232 --status closed --apply-tags resolved",
+                explanation: "Close and tag in one call.",
+            },
+            ExampleSpec {
+                cmd: "hiver conversations update 234232 --assignee p.buffay@friends.com",
+                explanation: "Assign to a teammate.",
+            },
+        ],
+        returns: "Updated conversation summary",
+        errors: &[
+            NO_INBOX,
+            NOT_FOUND,
+            ErrorSpec {
+                kind: "user_error",
+                when: "None of --status/--assignee/--apply-tags/--remove-tags given.",
+            },
+        ],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "close",
+        summary: "Set a conversation's status to closed.",
+        description: "Sugar for `conversations update --status closed`.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations close 234232",
+            explanation: "Close a conversation (default inbox).",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "open",
+        summary: "Set a conversation's status to open (reopen).",
+        description: "Sugar for `conversations update --status open`.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations open 234232",
+            explanation: "Reopen a conversation.",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "pend",
+        summary: "Set a conversation's status to pending.",
+        description: "Sugar for `conversations update --status pending`.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations pend 234232",
+            explanation: "Mark as pending.",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "assign",
+        summary: "Assign a conversation to an inbox member by email.",
+        description: "Sugar for `conversations update --assignee <email>`. Validate the \
+                      email with `users search` if unsure.",
+        params: &[
+            CONV_ID,
+            ParamSpec {
+                name: "email",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Assignee email (inbox member).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations assign 234232 p.buffay@friends.com",
+            explanation: "Assign to Phoebe.",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "tag",
+        summary: "Apply one or more tags to a conversation.",
+        description: "Sugar for `conversations update --apply-tags`.",
+        params: &[
+            CONV_ID,
+            ParamSpec {
+                name: "tags",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "One or more tags (space-separated positionals).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations tag 234232 Urgent Billing",
+            explanation: "Apply two tags.",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "untag",
+        summary: "Remove one or more tags from a conversation.",
+        description: "Sugar for `conversations update --remove-tags`.",
+        params: &[
+            CONV_ID,
+            ParamSpec {
+                name: "tags",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "One or more tags (space-separated positionals).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations untag 234232 Urgent",
+            explanation: "Remove a tag.",
+        }],
+        returns: "Updated conversation summary",
+        errors: &[NO_INBOX, NOT_FOUND],
+        http: Some((
+            "PATCH",
+            "/inboxes/{inbox_id}/conversations/{conversation_id}",
+        )),
+        inbox_scoped: true,
+    },
+];
+
+#[derive(Subcommand, Debug)]
+pub enum ConversationsCmd {
+    /// List conversations in the inbox.
+    List {
+        #[command(flatten)]
+        page: PageArgs,
+    },
+    /// Get one conversation (accepts Hiver id or Gmail thread id).
+    Get { conversation_id: String },
+    /// Update status / assignee / tags (combinable, one API call).
+    Update {
+        conversation_id: String,
+        /// New status ('closed' is accepted as an alias of 'close').
+        #[arg(long, value_parser = ["open", "close", "closed", "pending"])]
+        status: Option<String>,
+        /// Assignee email (must be an inbox member).
+        #[arg(long)]
+        assignee: Option<String>,
+        /// Comma-separated tags to apply.
+        #[arg(long, value_delimiter = ',')]
+        apply_tags: Vec<String>,
+        /// Comma-separated tags to remove.
+        #[arg(long, value_delimiter = ',')]
+        remove_tags: Vec<String>,
+    },
+    /// Set status to closed.
+    Close { conversation_id: String },
+    /// Set status to open (reopen).
+    Open { conversation_id: String },
+    /// Set status to pending.
+    Pend { conversation_id: String },
+    /// Assign to an inbox member by email.
+    Assign {
+        conversation_id: String,
+        email: String,
+    },
+    /// Apply one or more tags.
+    Tag {
+        conversation_id: String,
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+    /// Remove one or more tags.
+    Untag {
+        conversation_id: String,
+        #[arg(required = true)]
+        tags: Vec<String>,
+    },
+}
+
+/// Build the PATCH body from the update fields. Public so tests can
+/// assert the exact wire shape.
+pub fn patch_body(
+    status: Option<&str>,
+    assignee: Option<&str>,
+    apply_tags: &[String],
+    remove_tags: &[String],
+) -> Result<Value, CliError> {
+    let mut body = serde_json::Map::new();
+    if let Some(s) = status {
+        // The API's canonical value is "close" (verified live + official
+        // docs); accept the natural "closed" as an input alias.
+        let s = if s == "closed" { "close" } else { s };
+        body.insert("status".into(), json!({ "name": s }));
+    }
+    if let Some(a) = assignee {
+        body.insert("assignee".into(), json!({ "email": a }));
+    }
+    if !apply_tags.is_empty() || !remove_tags.is_empty() {
+        let mut tags = serde_json::Map::new();
+        if !apply_tags.is_empty() {
+            tags.insert("to_apply".into(), json!(apply_tags));
+        }
+        if !remove_tags.is_empty() {
+            tags.insert("to_remove".into(), json!(remove_tags));
+        }
+        body.insert("tags".into(), Value::Object(tags));
+    }
+    if body.is_empty() {
+        return Err(CliError::user(
+            "nothing to update: pass at least one of --status, --assignee, \
+             --apply-tags, --remove-tags.",
+        ));
+    }
+    Ok(Value::Object(body))
+}
+
+pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
+    let inbox = ctx.inbox()?;
+    let client = ctx.client()?;
+    let patch = |cid: &str, body: Value| {
+        client.patch_json(&format!("inboxes/{inbox}/conversations/{cid}"), &body)
+    };
+    let value = match cmd {
+        ConversationsCmd::List { page } => fetch_list(
+            &client,
+            &format!("inboxes/{inbox}/conversations"),
+            &[],
+            page,
+        )?,
+        ConversationsCmd::Get { conversation_id } => client.get(
+            &format!("inboxes/{inbox}/conversations/{conversation_id}"),
+            &[],
+        )?,
+        ConversationsCmd::Update {
+            conversation_id,
+            status,
+            assignee,
+            apply_tags,
+            remove_tags,
+        } => patch(
+            conversation_id,
+            patch_body(
+                status.as_deref(),
+                assignee.as_deref(),
+                apply_tags,
+                remove_tags,
+            )?,
+        )?,
+        ConversationsCmd::Close { conversation_id } => {
+            patch(conversation_id, patch_body(Some("close"), None, &[], &[])?)?
+        }
+        ConversationsCmd::Open { conversation_id } => {
+            patch(conversation_id, patch_body(Some("open"), None, &[], &[])?)?
+        }
+        ConversationsCmd::Pend { conversation_id } => patch(
+            conversation_id,
+            patch_body(Some("pending"), None, &[], &[])?,
+        )?,
+        ConversationsCmd::Assign {
+            conversation_id,
+            email,
+        } => patch(conversation_id, patch_body(None, Some(email), &[], &[])?)?,
+        ConversationsCmd::Tag {
+            conversation_id,
+            tags,
+        } => patch(conversation_id, patch_body(None, None, tags, &[])?)?,
+        ConversationsCmd::Untag {
+            conversation_id,
+            tags,
+        } => patch(conversation_id, patch_body(None, None, &[], tags)?)?,
+    };
+    Ok(Reply::Wrapped(Some(value)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_body_combines_fields() {
+        let body = patch_body(Some("close"), Some("a@b.c"), &["x".into()], &["y".into()]).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "status": { "name": "close" },
+                "assignee": { "email": "a@b.c" },
+                "tags": { "to_apply": ["x"], "to_remove": ["y"] },
+            })
+        );
+    }
+
+    #[test]
+    fn patch_body_normalizes_closed_alias() {
+        let body = patch_body(Some("closed"), None, &[], &[]).unwrap();
+        assert_eq!(body, json!({ "status": { "name": "close" } }));
+    }
+
+    #[test]
+    fn patch_body_omits_empty_sections() {
+        let body = patch_body(Some("open"), None, &[], &[]).unwrap();
+        assert_eq!(body, json!({ "status": { "name": "open" } }));
+    }
+
+    #[test]
+    fn patch_body_rejects_empty_update() {
+        assert!(patch_body(None, None, &[], &[]).is_err());
+    }
+}

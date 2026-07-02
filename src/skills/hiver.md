@@ -1,0 +1,107 @@
+---
+name: hiver
+version: __VERSION__
+description: >
+  Drive a Hiver HQ helpdesk (shared Gmail inboxes) from the command line:
+  list and read conversations, assign them to teammates, change status,
+  manage tags, and prepare shared draft replies. Use when the user mentions
+  Hiver, a shared/support mailbox managed in Hiver, conversation triage,
+  or assignment/tag/status changes on helpdesk email.
+---
+
+# hiver — AI-native CLI for the Hiver HQ API
+
+Hiver turns Gmail into a helpdesk: a **shared inbox** (e.g. support@company.com)
+contains **conversations** (email threads) that carry a **status**
+(open / close / pending — the API's word really is "close"), an optional
+**assignee** (an inbox member) and **tags**. This CLI wraps the official Hiver REST API
+(https://developer.hiverhq.com) 1:1, plus single-purpose sugar verbs.
+
+## Contract
+
+Every action command prints exactly one JSON envelope on stdout:
+
+    {"ok": true, "result": ...}
+    {"ok": false, "error": {"code": 1, "kind": "user_error", "message": "..."}}
+
+Error kinds: `user_error` (fix your invocation), `auth_error` (key missing or
+rejected), `api_error` (upstream 4xx/5xx, message included), `rate_limited`
+(backoff exhausted — wait, do NOT loop), `network_error`, `timeout`,
+`internal`. Meta commands (`version`, `skill show`, `auth *`, `config *`)
+default to text; pass `--format json` for the envelope, `--format text` on
+action commands for a human rendering.
+
+## Setup
+
+1. Key: `HIVER_API_KEY` env var, or `hiver auth set` (stored 0600 in
+   `~/.config/hiver-cli/config.json`). Keys are created by a Hiver admin
+   (Admin panel > Developer settings) and carry admin privileges.
+2. Default inbox: most commands are inbox-scoped. Resolution:
+   `--inbox <id>` flag > `HIVER_INBOX_ID` env > `hiver config set
+   default_inbox <id>`. Find ids with `hiver inboxes list`.
+3. Sanity check: `hiver status` (local, free) or `hiver status --ping`
+   (one API call).
+
+## Discover the surface
+
+    hiver schema                      # categories
+    hiver schema conversations       # actions in a category
+    hiver schema conversations update # full spec: params, examples, HTTP call
+    hiver schema --search 'tag'      # regex search
+
+Every schema entry names the upstream REST method+path it wraps. For
+endpoints not wrapped yet: `hiver raw <METHOD> <PATH> [--query k=v]
+[--body <json>]`.
+
+## Commands
+
+    hiver inboxes list|get <id>
+    hiver users list | users search <email>          # inbox members
+    hiver tags list | tags search <name> | tags create <name> [--color] [--description]
+    hiver conversations list [--limit N --sort-order desc --next-page <tok> | --all]
+    hiver conversations get <id>                     # Hiver id OR Gmail thread id
+    hiver conversations update <id> [--status open|close|pending]
+        [--assignee <email>] [--apply-tags a,b] [--remove-tags c]
+    hiver conversations close|open|pend <id>         # sugar
+    hiver conversations assign <id> <email>          # sugar
+    hiver conversations tag|untag <id> <tags...>     # sugar
+    hiver drafts create --body <html> --gmail-message-id <id> [--reply-type reply|reply-all|forward]
+    hiver raw <METHOD> <PATH> [--query k=v]... [--body <json>]
+
+Pagination: list responses carry `pagination.next_page` (opaque token, null
+at the end). Pass it back via `--next-page`, or use `--all` (auto-paginates,
+capped by `--max-items`, default 500).
+
+## Hard constraints — read this
+
+- **Rate limit: 1 request/second, 5000 requests/day per account.** The CLI
+  spaces its own requests and retries 429s with bounded exponential backoff
+  (respecting Retry-After). If a command still fails `rate_limited`, WAIT —
+  do not retry in a loop. Hiver blacklists keys that hammer after 429s.
+- **Never print or echo the API key.** `status` and `auth status` only ever
+  show a redacted form. Don't cat the config file.
+- Combine updates: `conversations update` can change status + assignee +
+  tags in ONE call — prefer that over three sugar calls (3x the quota).
+- `--all` on a big inbox costs one request per 100 items. Check
+  `pagination`/`truncated` in the result before assuming you have everything.
+
+## Recipes
+
+Triage loop (find open unassigned, read, dispatch):
+
+    hiver conversations list --sort-order desc --limit 50
+    hiver conversations get <id>
+    hiver conversations update <id> --assignee bob@co.com --apply-tags triaged --status pending
+
+Reply via shared draft (draft is left for a human to review and send):
+
+    hiver conversations get <id>           # take the LAST message's gmail id
+    hiver drafts create --body '<p>...</p>' --gmail-message-id <that-id>
+
+Tag garden (avoid duplicates):
+
+    hiver tags search Urgent || hiver tags create Urgent --color '#e53935'
+
+## Updating this skill
+
+__UPDATE_SECTION__
