@@ -4,8 +4,6 @@
 //! tests NEVER write (no POST/PATCH): they exist to verify auth wiring,
 //! response unwrapping and pagination against production.
 
-mod support;
-
 use serde_json::Value;
 
 fn live_env() -> Option<String> {
