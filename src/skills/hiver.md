@@ -72,6 +72,16 @@ Pagination: list responses carry `pagination.next_page` (opaque token, null
 at the end). Pass it back via `--next-page`, or use `--all` (auto-paginates,
 capped by `--max-items`, default 500).
 
+## Internal endpoints via the bridge (EXPERIMENTAL)
+
+Notes and the activity feed are NOT in the public API — they need the
+browser session. `hiver notes list <id>` reaches them through the local
+`hiver bridge` daemon + the companion Chrome extension (see README). It
+returns `{items: [{kind: note|event, ...}]}`. Prerequisites: `hiver bridge`
+running, the extension loaded, a Hiver Gmail tab open. `hiver ext call
+<METHOD> <PATH>` is the generic internal escape hatch. Undocumented/
+unsupported — prefer the public API whenever a capability exists there.
+
 ## Hard constraints — read this
 
 - **Rate limit: 1 request/second, 5000 requests/day per account.** The CLI

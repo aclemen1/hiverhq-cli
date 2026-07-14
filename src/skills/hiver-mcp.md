@@ -28,6 +28,14 @@ If omitted, the CLI falls back to `HIVER_INBOX_ID` or the configured
 `default_inbox`; when none resolves you get a `user_error` telling you so.
 Find ids with `inboxes_list`. `meta_status` shows the configured default.
 
+## notes_list (EXPERIMENTAL — needs the bridge)
+
+`notes_list` returns a conversation's internal notes + activity feed. These
+are NOT in the public API; the tool reaches them through a local `hiver
+bridge` daemon + a companion browser extension. If the bridge/extension
+aren't running you get a `network_error` — surface that to the user rather
+than retrying. Everything else uses the public API and needs no bridge.
+
 ## Results
 
 Tool results carry the CLI's JSON envelope result. Errors surface as

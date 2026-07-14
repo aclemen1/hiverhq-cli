@@ -1,10 +1,13 @@
 pub mod auth;
+pub mod bridge;
 pub mod config_cmd;
 pub mod conversations;
 pub mod drafts;
+pub mod ext;
 pub mod inboxes;
 pub mod mcp;
 pub mod meta;
+pub mod notes;
 pub mod raw;
 pub mod schema_cmd;
 pub mod skill;

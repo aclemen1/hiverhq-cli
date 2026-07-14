@@ -85,6 +85,11 @@ pub const CATEGORIES: &[CategorySpec] = &[
                       (plus single-purpose sugar: close, open, pend, assign, tag, untag).",
     },
     CategorySpec {
+        name: "notes",
+        description: "EXPERIMENTAL: internal notes + activity feed of a conversation, via Hiver's \
+                      undocumented internal service (needs a session token, not the API key).",
+    },
+    CategorySpec {
         name: "drafts",
         description: "Shared drafts: prepare a reply on a conversation for a teammate to review and send.",
     },
@@ -110,6 +115,11 @@ pub const CATEGORIES: &[CategorySpec] = &[
         description: "Raw API escape hatch: call any method+path relative to the base URL.",
     },
     CategorySpec {
+        name: "ext",
+        description: "EXPERIMENTAL: relay arbitrary INTERNAL calls through the `hiver bridge` \
+                      + browser extension (grexit.HiverAxios). CLI-only escape hatch.",
+    },
+    CategorySpec {
         name: "skill",
         description: "Manage the embedded agent skill (show / install).",
     },
@@ -127,6 +137,8 @@ pub fn registry() -> Vec<&'static ActionSpec> {
     for slice in [
         crate::commands::inboxes::ACTIONS,
         crate::commands::conversations::ACTIONS,
+        crate::commands::notes::ACTIONS,
+        crate::commands::ext::ACTIONS,
         crate::commands::drafts::ACTIONS,
         crate::commands::tags::ACTIONS,
         crate::commands::users::ACTIONS,

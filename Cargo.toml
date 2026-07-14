@@ -1,6 +1,6 @@
 [package]
 name = "hiver-cli"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "AI-native CLI + MCP server for the Hiver HQ shared-inbox REST API"
 license = "MIT"
@@ -22,6 +22,15 @@ regex-lite = "0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", features = ["json"] }
+# Sync WebSocket (no tokio) for the `hiver bridge` daemon and its clients.
+# Plain ws:// only — no TLS features pulled in.
+tungstenite = "0.24"
+
+[dev-dependencies]
+# Integration tests use a hand-rolled mock HTTP server (tests/support).
+# tungstenite (already a normal dep) is listed here so the bridge test can
+# act as a fake extension over WebSocket.
+tungstenite = "0.24"
 
 [profile.release]
 lto = "thin"

@@ -35,8 +35,11 @@ const BOOTSTRAP_CORE: &[&str] = &[
     "conversations_list",
 ];
 
-/// Categories not exposed over MCP (credential/filesystem management).
-const EXCLUDED_CATEGORIES: &[&str] = &["auth", "config", "skill"];
+/// Categories not exposed over MCP: credential/filesystem management (auth,
+/// config, skill) and the generic internal escape hatch (ext) — the latter
+/// is an unconstrained internal-call surface, too broad for an agent tool.
+/// `notes` IS exposed (it needs the bridge running; it errors clearly if not).
+const EXCLUDED_CATEGORIES: &[&str] = &["auth", "config", "skill", "ext"];
 
 pub fn run() -> Result<i32, CliError> {
     let stdin = std::io::stdin();

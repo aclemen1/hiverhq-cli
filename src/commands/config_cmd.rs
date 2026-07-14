@@ -11,22 +11,23 @@ use crate::error::CliError;
 use crate::output::Reply;
 use crate::schema::{ActionSpec, ErrorSpec, ExampleSpec, ParamKind, ParamSpec};
 
-const ALLOWED_KEYS: &[&str] = &["default_inbox"];
+const ALLOWED_KEYS: &[&str] = &["default_inbox", "user_email"];
 
 pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec {
         category: "config",
         name: "set",
-        summary: "Set a config value (allowed: default_inbox).",
+        summary: "Set a config value (allowed: default_inbox, user_email).",
         description: "default_inbox saves you from passing --inbox on every inbox-scoped \
-                      command. Find inbox ids with `hiver inboxes list`.",
+                      command (find ids with `hiver inboxes list`). user_email is the \
+                      source-user email used by the experimental bridge commands (notes).",
         params: &[
             ParamSpec {
                 name: "key",
                 kind: ParamKind::Enum,
                 required: true,
                 default: None,
-                allowed: &["default_inbox"],
+                allowed: &["default_inbox", "user_email"],
                 description: "Config key to set.",
             },
             ParamSpec {
@@ -68,14 +69,14 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec {
         category: "config",
         name: "unset",
-        summary: "Remove a config value (allowed: default_inbox).",
+        summary: "Remove a config value (allowed: default_inbox, user_email).",
         description: "",
         params: &[ParamSpec {
             name: "key",
             kind: ParamKind::Enum,
             required: true,
             default: None,
-            allowed: &["default_inbox"],
+            allowed: &["default_inbox", "user_email"],
             description: "Config key to remove.",
         }],
         examples: &[ExampleSpec {
@@ -118,7 +119,11 @@ pub fn run(cmd: &ConfigCmd) -> Result<Reply, CliError> {
         ConfigCmd::Set { key, value } => {
             check_key(key)?;
             let mut cfg = config::load()?;
-            cfg.default_inbox = Some(value.clone());
+            match key.as_str() {
+                "default_inbox" => cfg.default_inbox = Some(value.clone()),
+                "user_email" => cfg.user_email = Some(value.clone()),
+                _ => unreachable!("check_key gates the set"),
+            }
             let path = config::save(&cfg)?;
             Ok(Reply::Adaptive {
                 value: json!({ "key": key, "value": value, "path": path.display().to_string() }),
@@ -133,16 +138,18 @@ pub fn run(cmd: &ConfigCmd) -> Result<Reply, CliError> {
                 "config": {
                     "api_key": cfg.api_key.as_deref().map(config::redact),
                     "default_inbox": cfg.default_inbox,
+                    "user_email": cfg.user_email,
                 },
             });
             let text = format!(
-                "path: {}\napi_key: {}\ndefault_inbox: {}\n",
+                "path: {}\napi_key: {}\ndefault_inbox: {}\nuser_email: {}\n",
                 config::config_path().display(),
                 cfg.api_key
                     .as_deref()
                     .map(config::redact)
                     .unwrap_or_else(|| "none".into()),
                 cfg.default_inbox.as_deref().unwrap_or("none"),
+                cfg.user_email.as_deref().unwrap_or("none"),
             );
             Ok(Reply::Adaptive {
                 value,
@@ -153,7 +160,11 @@ pub fn run(cmd: &ConfigCmd) -> Result<Reply, CliError> {
         ConfigCmd::Unset { key } => {
             check_key(key)?;
             let mut cfg = config::load()?;
-            let removed = cfg.default_inbox.take().is_some();
+            let removed = match key.as_str() {
+                "default_inbox" => cfg.default_inbox.take().is_some(),
+                "user_email" => cfg.user_email.take().is_some(),
+                _ => unreachable!("check_key gates the unset"),
+            };
             config::save(&cfg)?;
             Ok(Reply::Adaptive {
                 value: json!({ "key": key, "removed": removed }),

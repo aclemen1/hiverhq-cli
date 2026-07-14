@@ -4,8 +4,8 @@ use clap::{Parser, Subcommand};
 
 use crate::VERSION;
 use crate::commands::{
-    Ctx, auth, config_cmd, conversations, drafts, inboxes, mcp, meta, raw, schema_cmd, skill, tags,
-    users,
+    Ctx, auth, bridge, config_cmd, conversations, drafts, ext, inboxes, mcp, meta, notes, raw,
+    schema_cmd, skill, tags, users,
 };
 use crate::config;
 use crate::error::{CliError, ErrorKind};
@@ -85,6 +85,24 @@ enum Command {
     #[command(subcommand)]
     Drafts(DraftsCmd),
 
+    /// EXPERIMENTAL: internal notes + activity feed of a conversation,
+    /// via the `hiver bridge` daemon + browser extension.
+    #[command(subcommand)]
+    Notes(notes::NotesCmd),
+
+    /// EXPERIMENTAL: relay an arbitrary internal call through the bridge
+    /// (escape hatch, CLI-only). See `hiver bridge`.
+    #[command(subcommand)]
+    Ext(ext::ExtCmd),
+
+    /// Run the local bridge daemon (WebSocket) that connects the CLI to the
+    /// hiver-cli browser extension for internal endpoints. EXPERIMENTAL.
+    Bridge {
+        /// Address to listen on (default 127.0.0.1:8765).
+        #[arg(long, default_value = bridge::DEFAULT_BRIDGE_ADDR)]
+        addr: String,
+    },
+
     /// Call any Hiver API method+path (escape hatch).
     Raw(raw::RawCmd),
 
@@ -132,6 +150,11 @@ fn dispatch(cli: Cli) -> Result<Reply, CliError> {
         let code = mcp::run()?;
         std::process::exit(code);
     }
+    // Bridge: long-running WebSocket daemon; same early-exit treatment.
+    if let Command::Bridge { addr } = &cli.command {
+        let code = bridge::run(addr)?;
+        std::process::exit(code);
+    }
 
     let cfg = config::resolve(cli.inbox.as_deref(), cli.timeout)?;
     let ctx = Ctx {
@@ -149,9 +172,12 @@ fn dispatch(cli: Cli) -> Result<Reply, CliError> {
         Command::Tags(cmd) => tags::run(&cmd, &ctx),
         Command::Conversations(cmd) => conversations::run(&cmd, &ctx),
         Command::Drafts(DraftsCmd::Create(cmd)) => drafts::create(&cmd, &ctx),
+        Command::Notes(cmd) => notes::run(&cmd, &ctx),
+        Command::Ext(cmd) => ext::run(&cmd, &ctx),
         Command::Raw(cmd) => raw::run(&cmd, &ctx),
         Command::Schema(cmd) => schema_cmd::run(&cmd).map(|v| Reply::Wrapped(Some(v))),
         Command::Skill(cmd) => skill::run(&cmd),
         Command::Mcp => unreachable!("Mcp handled before this match"),
+        Command::Bridge { .. } => unreachable!("Bridge handled before this match"),
     }
 }

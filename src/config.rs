@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::CliError;
 
 pub const DEFAULT_BASE_URL: &str = "https://api2.hiverhq.com/v1";
+/// Local `hiver bridge` daemon used by internal (extension-backed) commands.
+pub const DEFAULT_BRIDGE_URL: &str = "ws://127.0.0.1:8765";
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct FileConfig {
@@ -26,6 +28,10 @@ pub struct FileConfig {
     pub api_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_inbox: Option<String>,
+    /// Account email (source user) for internal bridge calls — non-secret;
+    /// the extension needs it to fetch the session CSRF via accountRefresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user_email: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,6 +50,12 @@ pub struct ResolvedConfig {
     pub inbox_source: Option<&'static str>,
     pub timeout: Duration,
     pub base_url: String,
+    /// WebSocket URL of the local `hiver bridge` daemon (HIVER_BRIDGE_URL).
+    pub bridge_url: String,
+    /// Account email hint for internal bridge calls (HIVER_USER_EMAIL >
+    /// config). Optional: the content-script relay derives it from grexit;
+    /// this only overrides when set.
+    pub user_email: Option<String>,
 }
 
 impl ResolvedConfig {
@@ -53,6 +65,16 @@ impl ResolvedConfig {
             CliError::auth(
                 "no API key configured. Set HIVER_API_KEY or run `hiver auth set` \
                  (keys are created in the Hiver admin panel under Developer settings).",
+            )
+        })
+    }
+
+    /// The inbox id for inbox-scoped commands, or an actionable UserError.
+    pub fn require_inbox(&self) -> Result<&str, CliError> {
+        self.default_inbox.as_deref().ok_or_else(|| {
+            CliError::user(
+                "no inbox: pass --inbox <id>, set HIVER_INBOX_ID, or run \
+                 `hiver config set default_inbox <id>` (find ids with `hiver inboxes list`).",
             )
         })
     }
@@ -96,8 +118,8 @@ pub fn save(cfg: &FileConfig) -> Result<PathBuf, CliError> {
     Ok(path)
 }
 
-/// Resolve effective configuration from env > config file, plus the
-/// global CLI flags that feed the HTTP client.
+/// Resolve effective configuration from env > config file, plus the global
+/// CLI flags that feed the HTTP client.
 pub fn resolve(cli_inbox: Option<&str>, timeout_secs: f64) -> Result<ResolvedConfig, CliError> {
     let file = load()?;
     let (api_key, key_source) = match std::env::var("HIVER_API_KEY") {
@@ -122,6 +144,14 @@ pub fn resolve(cli_inbox: Option<&str>, timeout_secs: f64) -> Result<ResolvedCon
         .ok()
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| DEFAULT_BASE_URL.to_string());
+    let bridge_url = std::env::var("HIVER_BRIDGE_URL")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| DEFAULT_BRIDGE_URL.to_string());
+    let user_email = std::env::var("HIVER_USER_EMAIL")
+        .ok()
+        .filter(|e| !e.is_empty())
+        .or(file.user_email);
     Ok(ResolvedConfig {
         api_key,
         key_source,
@@ -129,19 +159,9 @@ pub fn resolve(cli_inbox: Option<&str>, timeout_secs: f64) -> Result<ResolvedCon
         inbox_source,
         timeout: Duration::from_secs_f64(timeout_secs),
         base_url,
+        bridge_url,
+        user_email,
     })
-}
-
-impl ResolvedConfig {
-    /// The inbox id for inbox-scoped commands, or an actionable UserError.
-    pub fn require_inbox(&self) -> Result<&str, CliError> {
-        self.default_inbox.as_deref().ok_or_else(|| {
-            CliError::user(
-                "no inbox: pass --inbox <id>, set HIVER_INBOX_ID, or run \
-                 `hiver config set default_inbox <id>` (find ids with `hiver inboxes list`).",
-            )
-        })
-    }
 }
 
 /// Redact an API key for display: keep the last 4 characters.
@@ -173,6 +193,7 @@ mod tests {
         let cfg = FileConfig {
             api_key: Some("k".into()),
             default_inbox: Some("42".into()),
+            ..Default::default()
         };
         let raw = serde_json::to_string(&cfg).unwrap();
         let back: FileConfig = serde_json::from_str(&raw).unwrap();

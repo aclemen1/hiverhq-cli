@@ -72,7 +72,46 @@ registry as the CLI (`<category>_<action>`, e.g. `conversations_update`).
 A bootstrap core (`meta_status`, `tools_search`, `inboxes_list`,
 `conversations_list`, `meta_version`) is marked `anthropic/alwaysLoad`;
 everything else loads on demand via `tools_search`. Credential management
-(`auth`, `config`, `skill`) is deliberately not exposed over MCP.
+(`auth`, `config`, `skill`) and the generic internal escape hatch (`ext`)
+are deliberately not exposed over MCP; `notes` is.
+
+## Internal endpoints via the bridge (EXPERIMENTAL)
+
+Hiver's public API does not expose internal notes, the activity feed, and
+a number of other in-app actions. Those endpoints live on `v2.hiverhq.com`
+and are authenticated by the **browser session** (httpOnly cookie + a CSRF
+token) — a headless CLI cannot call them. The `hiver bridge` daemon plus a
+small companion Chrome extension close that gap: the extension, running in
+your authenticated Hiver Gmail tab, relays generic calls through Hiver's
+own `grexit.HiverAxios` (which signs them with the session). No secret is
+ever extracted.
+
+```
+hiver notes list <id>   ──ws──▶  hiver bridge  ──ws──▶  extension
+                                                          └▶ grexit.HiverAxios ▶ Hiver
+```
+
+Setup (one time):
+
+1. Load the extension: `chrome://extensions` → enable Developer mode →
+   "Load unpacked" → select the `extension/` folder. Do this in the Chrome
+   profile where you're signed in to Hiver.
+2. Keep a **Hiver Gmail tab open** (the relay runs there). After loading or
+   updating the extension, **reload that tab** so the content scripts inject.
+
+Run:
+
+```sh
+hiver bridge &                              # local WebSocket daemon (ws://127.0.0.1:8765)
+hiver notes list 572814608 --inbox 4789     # notes + activity of a conversation
+hiver ext call POST /follow --params '{"x_gm_thrid":"…"}'   # generic escape hatch (CLI-only)
+```
+
+Caveats: undocumented and unsupported by Hiver (may break without notice);
+requires the Gmail tab open (Chrome blocks cross-site session cookies for a
+background service worker, so the call must run in the page context). Only
+`notes list` is a typed command today; everything else is reachable via
+`ext call`, and new typed capabilities are one `ActionSpec` + one CLI arm.
 
 ## Development
 
@@ -82,7 +121,12 @@ HIVER_LIVE_TESTS=1 HIVER_API_KEY=... cargo test --test live   # read-only live p
 ```
 
 Integration tests run the real binary against a hand-rolled mock HTTP
-server (no dev-dependencies). See `CLAUDE.md` for the architecture map.
+server. See `CLAUDE.md` for the architecture map and how to add endpoints.
+
+## Repo layout
+
+- `src/` — the Rust CLI (public API surface, MCP server, bridge daemon/client).
+- `extension/` — the companion MV3 Chrome extension for internal endpoints.
 
 ## License
 

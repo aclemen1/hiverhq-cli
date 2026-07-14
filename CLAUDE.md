@@ -14,8 +14,38 @@ copié de `~/code/aclemen1/rstudio-cli`. VCS : **jj** (jamais git directement).
 | `src/output.rs` | Enveloppe `{ok, result\|error}`, `Reply::{Wrapped, Adaptive}` |
 | `src/error.rs` | `ErrorKind`: user_error, auth_error, api_error, rate_limited, network_error, timeout, internal |
 | `src/config.rs` | `~/.config/hiver-cli/config.json` (0600), précédence env > fichier |
-| `src/commands/mcp.rs` | Serveur MCP stdio ; dispatch par subprocess de soi-même ; core `alwaysLoad` ; catégories auth/config/skill exclues |
+| `src/commands/mcp.rs` | Serveur MCP stdio ; dispatch par subprocess de soi-même ; core `alwaysLoad` ; catégories auth/config/skill/ext exclues (notes exposé) |
+| `src/commands/bridge.rs` | Daemon `hiver bridge` (WebSocket sync tungstenite, sans tokio, threads + lecture non-bloquante) + client WS (`call`) pour les endpoints internes |
+| `src/commands/ext.rs` | `hiver ext call <METHOD> <PATH>` : relais interne générique (escape hatch, CLI-only) |
+| `src/commands/notes.rs` | `hiver notes list` : notes + activité d'une conversation, via le pont |
+| `extension/` | Extension Chrome MV3 (relais content-script `grexit.HiverAxios` dans un onglet Gmail Hiver) : `manifest.json`, `background.js` (client WS), `content_iso.js`, `content_main.js` |
 | `src/skills/hiver{,-mcp}.md` | Skills embarqués (`include_str!`), placeholder `__VERSION__` substitué au rendu |
+
+## Pont endpoints internes (EXPERIMENTAL)
+
+L'API publique (`api2`, clé) ne couvre pas notes/activité/follow/snooze/etc.
+Ces endpoints vivent sur `v2.hiverhq.com/gx/ext/*` et sont authentifiés par
+**cookie de session httpOnly + token CSRF** — inatteignables en headless.
+
+Chaîne : `CLI ──ws──▶ hiver bridge ──ws──▶ extension ──▶ grexit.HiverAxios ▶ Hiver`.
+
+Faits établis par rétro-ingénierie (extension Hiver) et vérifiés en prod :
+- L'appel réel : `POST v2.hiverhq.com/gx/ext/refresh-thread-notes`, cookies +
+  `_csrf_token` dans le corps, **pas** de Bearer. `grexit.HiverAxios` assemble
+  base URL + cookies + CSRF (`window.grexit.csrf_token`) + email
+  (`grexit.USEREMAIL`).
+- Le fetch cross-site depuis un **service worker** MV3 n'emporte pas les
+  cookies (politique cookies-tiers Chrome) → l'appel DOIT tourner dans une
+  **page web** (content-script), d'où l'onglet Gmail requis.
+- `x_gm_thrid` = le `gmail_thread_id` hex exposé par l'API publique.
+- Après (re)chargement de l'extension, **recharger l'onglet Gmail** (les
+  content scripts ne s'injectent pas dans les onglets déjà ouverts ; un
+  changement de hash SPA ne suffit pas).
+
+Ajouter une capacité interne : 1 `ActionSpec` (catégorie `notes`/nouvelle,
+`http: Some((méthode, chemin_interne))`) + 1 bras clap appelant
+`bridge::call(bridge_url, method, path, params, email, timeout)`. Le relais
+est générique ; `ext call` couvre déjà tout endpoint interne ad hoc.
 
 ## Ajouter un endpoint
 

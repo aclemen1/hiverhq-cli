@@ -278,6 +278,54 @@ pub const ACTIONS: &[ActionSpec] = &[
         )),
         inbox_scoped: true,
     },
+    ActionSpec {
+        category: "conversations",
+        name: "follow",
+        summary: "Follow a conversation (get notified of activity). EXPERIMENTAL, via bridge.",
+        description: "Internal endpoint (not in the public API): routed through the local \
+                      `hiver bridge` + browser extension. Requires the bridge running, the \
+                      extension loaded, and a Hiver Gmail tab open. Undocumented/unsupported.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations follow 234232",
+            explanation: "Follow a conversation (bridge must be running).",
+        }],
+        returns: "Follow result",
+        errors: &[
+            NO_INBOX,
+            NOT_FOUND,
+            ErrorSpec {
+                kind: "network_error",
+                when: "The bridge daemon is not running, or no extension/Gmail tab connected.",
+            },
+        ],
+        http: Some(("PUT", "/follow")),
+        inbox_scoped: true,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "unfollow",
+        summary: "Stop following a conversation. EXPERIMENTAL, via bridge.",
+        description: "Internal endpoint (not in the public API): routed through the local \
+                      `hiver bridge` + browser extension. Requires the bridge running, the \
+                      extension loaded, and a Hiver Gmail tab open. Undocumented/unsupported.",
+        params: &[CONV_ID],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations unfollow 234232",
+            explanation: "Unfollow a conversation (bridge must be running).",
+        }],
+        returns: "Unfollow result",
+        errors: &[
+            NO_INBOX,
+            NOT_FOUND,
+            ErrorSpec {
+                kind: "network_error",
+                when: "The bridge daemon is not running, or no extension/Gmail tab connected.",
+            },
+        ],
+        http: Some(("DELETE", "/unfollow")),
+        inbox_scoped: true,
+    },
 ];
 
 #[derive(Subcommand, Debug)]
@@ -328,6 +376,68 @@ pub enum ConversationsCmd {
         #[arg(required = true)]
         tags: Vec<String>,
     },
+    /// Follow a conversation (EXPERIMENTAL, via the bridge).
+    Follow { conversation_id: String },
+    /// Stop following a conversation (EXPERIMENTAL, via the bridge).
+    Unfollow { conversation_id: String },
+}
+
+/// Parse an id as a JSON number when possible (the internal follow API
+/// expects `gmailunit_id` as a number), else keep it as a string.
+fn id_value(id: &str) -> Value {
+    id.parse::<i64>()
+        .map(Value::from)
+        .unwrap_or_else(|_| json!(id))
+}
+
+/// Body for `PUT /follow`. Public for tests.
+pub fn follow_body(gmailunit_id: &str, g_threadid: &str) -> Value {
+    json!({ "gmailunit_id": id_value(gmailunit_id), "g_threadid": g_threadid, "email": "" })
+}
+
+/// Body for `DELETE /unfollow`. Public for tests.
+pub fn unfollow_body(gmailunit_id: &str, g_threadid: &str) -> Value {
+    json!({
+        "conversation_id_list": [{ "gmailunit_id": id_value(gmailunit_id), "g_threadid": g_threadid }],
+        "email": "",
+    })
+}
+
+/// Extract `(gmailunit_id, gmail_thread_id)` from a `conversations get`
+/// result (array-in-data or object). Public for tests.
+pub fn extract_ids(conv: &Value) -> Option<(String, String)> {
+    let obj = match conv {
+        Value::Array(a) => a.first()?,
+        other => other,
+    };
+    let id = match obj.get("id")? {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        _ => return None,
+    };
+    let thr = obj
+        .get("gmail_thread_id")
+        .and_then(Value::as_str)?
+        .to_string();
+    Some((id, thr))
+}
+
+/// Resolve a conversation's `(gmailunit_id, gmail_thread_id)` via the public
+/// API (accepts a Hiver id or a Gmail thread id as input).
+fn resolve_ids(
+    client: &crate::api::HiverClient,
+    inbox: &str,
+    conversation_id: &str,
+) -> Result<(String, String), CliError> {
+    let conv = client.get(
+        &format!("inboxes/{inbox}/conversations/{conversation_id}"),
+        &[],
+    )?;
+    extract_ids(&conv).ok_or_else(|| {
+        CliError::api(format!(
+            "could not resolve ids for conversation {conversation_id}"
+        ))
+    })
 }
 
 /// Build the PATCH body from the update fields. Public so tests can
@@ -421,6 +531,28 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
             conversation_id,
             tags,
         } => patch(conversation_id, patch_body(None, None, &[], tags)?)?,
+        ConversationsCmd::Follow { conversation_id } => {
+            let (gid, thr) = resolve_ids(&client, inbox, conversation_id)?;
+            crate::commands::bridge::call(
+                &ctx.cfg.bridge_url,
+                "PUT",
+                "/follow",
+                follow_body(&gid, &thr),
+                ctx.cfg.user_email.as_deref(),
+                ctx.cfg.timeout,
+            )?
+        }
+        ConversationsCmd::Unfollow { conversation_id } => {
+            let (gid, thr) = resolve_ids(&client, inbox, conversation_id)?;
+            crate::commands::bridge::call(
+                &ctx.cfg.bridge_url,
+                "DELETE",
+                "/unfollow",
+                unfollow_body(&gid, &thr),
+                ctx.cfg.user_email.as_deref(),
+                ctx.cfg.timeout,
+            )?
+        }
     };
     Ok(Reply::Wrapped(Some(value)))
 }
@@ -457,5 +589,33 @@ mod tests {
     #[test]
     fn patch_body_rejects_empty_update() {
         assert!(patch_body(None, None, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn extract_ids_from_array() {
+        let conv = json!([{ "id": 572048423, "gmail_thread_id": "19f17949" }]);
+        assert_eq!(
+            extract_ids(&conv),
+            Some(("572048423".into(), "19f17949".into()))
+        );
+    }
+
+    #[test]
+    fn follow_body_uses_numeric_gmailunit_id() {
+        assert_eq!(
+            follow_body("572048423", "19f17949"),
+            json!({ "gmailunit_id": 572048423, "g_threadid": "19f17949", "email": "" })
+        );
+    }
+
+    #[test]
+    fn unfollow_body_wraps_a_list() {
+        assert_eq!(
+            unfollow_body("42", "abc"),
+            json!({
+                "conversation_id_list": [{ "gmailunit_id": 42, "g_threadid": "abc" }],
+                "email": "",
+            })
+        );
     }
 }

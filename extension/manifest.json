@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "hiver-cli bridge",
+  "version": "0.3.0",
+  "description": "Bridges the hiver CLI to your authenticated Hiver session so the CLI can reach internal endpoints (notes, activity, ...) the public API doesn't expose. Relays generic calls through Hiver's own grexit.HiverAxios in a Hiver Gmail tab (cookies + CSRF assembled by Hiver). Requires a Hiver Gmail tab open.",
+  "permissions": ["tabs", "alarms"],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://mail.google.com/*",
+    "https://v2.hiverhq.com/*"
+  ],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["content_iso.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://mail.google.com/*"],
+      "js": ["content_main.js"],
+      "world": "MAIN",
+      "run_at": "document_idle"
+    }
+  ]
+}
