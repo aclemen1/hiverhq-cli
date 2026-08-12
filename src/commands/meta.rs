@@ -85,19 +85,13 @@ pub fn status(ctx: &Ctx, ping: bool) -> Result<Reply, CliError> {
     });
     if ping {
         let client = ctx.client()?;
-        let probe = client.get("inboxes", &[("limit", "10".to_string())]);
-        let ping_value: Value = match probe {
-            Ok(data) => {
-                let count = data
-                    .get("results")
-                    .and_then(Value::as_array)
-                    .map(Vec::len)
-                    .unwrap_or(0);
-                json!({ "ok": true, "inboxes_visible": count })
-            }
-            Err(e) => return Err(e),
-        };
-        value["ping"] = ping_value;
+        let data = client.get("inboxes", &[("limit", "10".to_string())])?;
+        let count = data
+            .get("results")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        value["ping"] = json!({ "ok": true, "inboxes_visible": count });
     }
     let text = render_text(&value);
     Ok(Reply::Adaptive {
