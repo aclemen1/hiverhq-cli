@@ -80,6 +80,10 @@ Tout changement non trivial d'un skill embarqué justifie un bump de version
 (lockstep binaire ↔ skill).
 
 1. Préflight : `cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
+   - Le CI utilise `dtolnay/rust-toolchain@stable` (souvent plus récent que le
+     rustc local) et `clippy -D warnings` : `rustup update stable && rustup run
+     stable cargo clippy --all-targets -- -D warnings` avant de tag, sinon un
+     lint récent (ex. `question_mark`) casse le CI sans apparaître en local.
 2. Bump `version` dans `Cargo.toml`, `cargo build` (met à jour Cargo.lock), commit jj, push.
 3. Tag : `git tag v<X.Y.Z> <commit> && git push origin v<X.Y.Z>` (seule
    exception git autorisée). Le workflow Release build 4 targets et publie
