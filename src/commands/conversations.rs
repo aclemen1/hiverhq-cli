@@ -326,6 +326,173 @@ pub const ACTIONS: &[ActionSpec] = &[
         http: Some(("DELETE", "/unfollow")),
         inbox_scoped: true,
     },
+    ActionSpec {
+        category: "conversations",
+        name: "add-to-inbox",
+        summary: "Add an existing Gmail thread to a shared inbox. EXPERIMENTAL, via bridge.",
+        description: "Makes a Gmail conversation appear in a shared inbox it isn't in yet \
+                      (Hiver's 'add to shared mailbox'). Internal endpoint via the bridge — the \
+                      public API has no such operation. The argument is the Gmail THREAD id \
+                      (hex, e.g. from the Gmail URL or `conversations list`.gmail_thread_id); \
+                      the thread must live in the mailbox of the browser's logged-in Hiver user. \
+                      This is a SHARED-INBOX write visible to the whole team: requires --yes.",
+        params: &[
+            ParamSpec {
+                name: "gmail_thread_id",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Gmail thread id (hex).",
+            },
+            ParamSpec {
+                name: "--to",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Target inbox id (from `hiver inboxes list`).",
+            },
+            ParamSpec {
+                name: "--yes",
+                kind: ParamKind::Bool,
+                required: false,
+                default: Some("false"),
+                allowed: &[],
+                description: "Confirm this shared-inbox write (required).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations add-to-inbox 19f1794932576747 --to 5007 --yes",
+            explanation: "Add a thread to inbox 5007 (bridge must be running).",
+        }],
+        returns: "The internal add result (with the new Hiver conversation id)",
+        errors: &[
+            ErrorSpec {
+                kind: "user_error",
+                when: "--yes not passed (shared-inbox write requires confirmation).",
+            },
+            ErrorSpec {
+                kind: "network_error",
+                when: "The bridge daemon is not running, or no extension/Gmail tab connected.",
+            },
+        ],
+        http: Some(("POST", "/sm/{inbox_id}/threads/{gmail_thread_id}/add")),
+        inbox_scoped: false,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "remove-from-inbox",
+        summary: "Remove a Gmail thread from a shared inbox. EXPERIMENTAL, via bridge.",
+        description: "The inverse of add-to-inbox: detaches a conversation from a shared inbox \
+                      (it stays in any other inbox it belongs to). Internal endpoint via the \
+                      bridge. SHARED-INBOX write visible to the team: requires --yes.",
+        params: &[
+            ParamSpec {
+                name: "gmail_thread_id",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Gmail thread id (hex).",
+            },
+            ParamSpec {
+                name: "--from",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Inbox id to remove it from.",
+            },
+            ParamSpec {
+                name: "--yes",
+                kind: ParamKind::Bool,
+                required: false,
+                default: Some("false"),
+                allowed: &[],
+                description: "Confirm this shared-inbox write (required).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations remove-from-inbox 19f1794932576747 --from 5007 --yes",
+            explanation: "Remove a thread from inbox 5007.",
+        }],
+        returns: "The internal remove result",
+        errors: &[
+            ErrorSpec {
+                kind: "user_error",
+                when: "--yes not passed.",
+            },
+            ErrorSpec {
+                kind: "network_error",
+                when: "The bridge daemon is not running, or no extension/Gmail tab connected.",
+            },
+        ],
+        http: Some(("POST", "/sm/{inbox_id}/threads/{gmail_thread_id}/remove")),
+        inbox_scoped: false,
+    },
+    ActionSpec {
+        category: "conversations",
+        name: "move",
+        summary: "Move a Gmail thread to a shared inbox (add to target, optionally remove from source). EXPERIMENTAL, via bridge.",
+        description: "Convenience over add-to-inbox (+ remove-from-inbox): adds the thread to \
+                      --to, and if --from is given, removes it from --from. Internal endpoints \
+                      via the bridge. SHARED-INBOX write visible to the team: requires --yes.",
+        params: &[
+            ParamSpec {
+                name: "gmail_thread_id",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Gmail thread id (hex).",
+            },
+            ParamSpec {
+                name: "--to",
+                kind: ParamKind::String,
+                required: true,
+                default: None,
+                allowed: &[],
+                description: "Target inbox id.",
+            },
+            ParamSpec {
+                name: "--from",
+                kind: ParamKind::String,
+                required: false,
+                default: None,
+                allowed: &[],
+                description: "Source inbox id to remove it from (optional).",
+            },
+            ParamSpec {
+                name: "--yes",
+                kind: ParamKind::Bool,
+                required: false,
+                default: Some("false"),
+                allowed: &[],
+                description: "Confirm this shared-inbox write (required).",
+            },
+        ],
+        examples: &[ExampleSpec {
+            cmd: "hiver conversations move 19f1794932576747 --to 5007 --from 4789 --yes",
+            explanation: "Move a thread from inbox 4789 to 5007.",
+        }],
+        returns: "{moved, to, from, add, remove?}",
+        errors: &[
+            ErrorSpec {
+                kind: "user_error",
+                when: "--yes not passed.",
+            },
+            ErrorSpec {
+                kind: "network_error",
+                when: "The bridge daemon is not running, or no extension/Gmail tab connected.",
+            },
+        ],
+        http: Some((
+            "POST",
+            "/sm/{to}/threads/{gmail_thread_id}/add (+ remove from {from})",
+        )),
+        inbox_scoped: false,
+    },
 ];
 
 #[derive(Subcommand, Debug)]
@@ -380,6 +547,42 @@ pub enum ConversationsCmd {
     Follow { conversation_id: String },
     /// Stop following a conversation (EXPERIMENTAL, via the bridge).
     Unfollow { conversation_id: String },
+    /// Add an existing Gmail thread to a shared inbox (EXPERIMENTAL, via the bridge).
+    AddToInbox {
+        /// Gmail thread id (hex).
+        gmail_thread_id: String,
+        /// Target inbox id.
+        #[arg(long)]
+        to: String,
+        /// Confirm this shared-inbox write (required).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Remove a Gmail thread from a shared inbox (EXPERIMENTAL, via the bridge).
+    RemoveFromInbox {
+        /// Gmail thread id (hex).
+        gmail_thread_id: String,
+        /// Inbox id to remove it from.
+        #[arg(long)]
+        from: String,
+        /// Confirm this shared-inbox write (required).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Move a Gmail thread to a shared inbox (EXPERIMENTAL, via the bridge).
+    Move {
+        /// Gmail thread id (hex).
+        gmail_thread_id: String,
+        /// Target inbox id.
+        #[arg(long)]
+        to: String,
+        /// Source inbox id to remove it from (optional).
+        #[arg(long)]
+        from: Option<String>,
+        /// Confirm this shared-inbox write (required).
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 /// Parse an id as a JSON number when possible (the internal follow API
@@ -401,6 +604,25 @@ pub fn unfollow_body(gmailunit_id: &str, g_threadid: &str) -> Value {
         "conversation_id_list": [{ "gmailunit_id": id_value(gmailunit_id), "g_threadid": g_threadid }],
         "email": "",
     })
+}
+
+/// Body for the internal `POST /sm/{inbox}/threads/{thread}/add|remove`
+/// (add/remove a thread to/from a shared mailbox). `email` is filled by the
+/// bridge relay from grexit.USEREMAIL. Public for tests.
+pub fn sm_thread_body() -> Value {
+    json!({ "fromprevpane": 0, "cv_view_on": 1, "email": "" })
+}
+
+/// Confirmation gate for shared-inbox writes (visible to the whole team).
+fn require_yes(yes: bool, action: &str) -> Result<(), CliError> {
+    if yes {
+        Ok(())
+    } else {
+        Err(CliError::user(format!(
+            "`conversations {action}` writes to a SHARED inbox, visible to the whole team. \
+             Re-run with --yes to confirm."
+        )))
+    }
 }
 
 /// Extract `(gmailunit_id, gmail_thread_id)` from a `conversations get`
@@ -478,6 +700,72 @@ pub fn patch_body(
 }
 
 pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
+    // Inbox-membership commands (bridge-backed) use --to/--from, not the
+    // global --inbox, and must not require it. Handle them first.
+    let bridge_call = |method: &str, path: String, body: Value| {
+        crate::commands::bridge::call(
+            &ctx.cfg.bridge_url,
+            method,
+            &path,
+            body,
+            ctx.cfg.user_email.as_deref(),
+            ctx.cfg.timeout,
+        )
+    };
+    match cmd {
+        ConversationsCmd::AddToInbox {
+            gmail_thread_id,
+            to,
+            yes,
+        } => {
+            require_yes(*yes, "add-to-inbox")?;
+            let data = bridge_call(
+                "POST",
+                format!("/sm/{to}/threads/{gmail_thread_id}/add"),
+                sm_thread_body(),
+            )?;
+            return Ok(Reply::Wrapped(Some(data)));
+        }
+        ConversationsCmd::RemoveFromInbox {
+            gmail_thread_id,
+            from,
+            yes,
+        } => {
+            require_yes(*yes, "remove-from-inbox")?;
+            let data = bridge_call(
+                "POST",
+                format!("/sm/{from}/threads/{gmail_thread_id}/remove"),
+                sm_thread_body(),
+            )?;
+            return Ok(Reply::Wrapped(Some(data)));
+        }
+        ConversationsCmd::Move {
+            gmail_thread_id,
+            to,
+            from,
+            yes,
+        } => {
+            require_yes(*yes, "move")?;
+            let add = bridge_call(
+                "POST",
+                format!("/sm/{to}/threads/{gmail_thread_id}/add"),
+                sm_thread_body(),
+            )?;
+            let remove = match from {
+                Some(from) => Some(bridge_call(
+                    "POST",
+                    format!("/sm/{from}/threads/{gmail_thread_id}/remove"),
+                    sm_thread_body(),
+                )?),
+                None => None,
+            };
+            return Ok(Reply::Wrapped(Some(json!({
+                "moved": true, "to": to, "from": from, "add": add, "remove": remove,
+            }))));
+        }
+        _ => {}
+    }
+
     let inbox = ctx.inbox()?;
     let client = ctx.client()?;
     let patch = |cid: &str, body: Value| {
@@ -553,6 +841,10 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
                 ctx.cfg.timeout,
             )?
         }
+        // Handled by the early-return block above (no global inbox needed).
+        ConversationsCmd::AddToInbox { .. }
+        | ConversationsCmd::RemoveFromInbox { .. }
+        | ConversationsCmd::Move { .. } => unreachable!("handled before inbox resolution"),
     };
     Ok(Reply::Wrapped(Some(value)))
 }
@@ -606,6 +898,23 @@ mod tests {
             follow_body("572048423", "19f17949"),
             json!({ "gmailunit_id": 572048423, "g_threadid": "19f17949", "email": "" })
         );
+    }
+
+    #[test]
+    fn sm_thread_body_shape() {
+        assert_eq!(
+            sm_thread_body(),
+            json!({ "fromprevpane": 0, "cv_view_on": 1, "email": "" })
+        );
+    }
+
+    #[test]
+    fn require_yes_gates_writes() {
+        assert!(require_yes(false, "add-to-inbox").is_err());
+        assert!(require_yes(true, "add-to-inbox").is_ok());
+        // The refusal message names the action and the confirmation flag.
+        let e = require_yes(false, "move").unwrap_err();
+        assert!(e.message.contains("move") && e.message.contains("--yes"));
     }
 
     #[test]

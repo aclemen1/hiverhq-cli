@@ -47,6 +47,24 @@ Ajouter une capacité interne : 1 `ActionSpec` (catégorie `notes`/nouvelle,
 `bridge::call(bridge_url, method, path, params, email, timeout)`. Le relais
 est générique ; `ext call` couvre déjà tout endpoint interne ad hoc.
 
+Capacités internes exposées (chemins relatifs, params via grexit) :
+- Notes/activité : `POST /refresh-thread-notes`, `POST /notes/addNote`.
+- Follow : `PUT /follow`, `DELETE /unfollow`.
+- **Appartenance boîte** (`conversations add-to-inbox/remove-from-inbox/move`) :
+  `POST /sm/{inbox_id}/threads/{gmail_thread_id}/add` et `.../remove`, params
+  `{fromprevpane:0, cv_view_on:1, email}`. Validé bout-en-bout en prod.
+  Écriture visible par l'équipe → garde-fou `--yes` obligatoire.
+  **Scoping** : le `gmail_thread_id` passé est celui de l'utilisateur Hiver
+  connecté au navigateur (grexit). Après ajout, la conversation apparaît sous
+  un thread id *différent* dans la boîte cible (scopé sur son source user) —
+  vérifier via `conversations list --inbox <cible>` (par id Hiver), pas via
+  `get` avec l'id d'entrée quand les source users diffèrent.
+
+Vérifié : l'API publique **n'a aucun** verbe d'ajout/déplacement de conversation.
+`POST /inboxes/{id}/conversations` existe (route présente : 500, pas 404) mais est
+un **stub cassé** — 500 systématique pour tout corps / content-type / type de boîte.
+Ne pas re-tenter de bâtir dessus ; l'ajout d'un thread existant vit sur `/sm/.../add`.
+
 ## Ajouter un endpoint
 
 1. `ActionSpec` dans le module de la catégorie (avec `http: Some((méthode, chemin))`).

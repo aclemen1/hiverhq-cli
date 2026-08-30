@@ -145,3 +145,92 @@ fn ext_call_without_extension_errors_clearly() {
         "envelope: {env}"
     );
 }
+
+/// Spawn a fake extension that answers one call by echoing its path/params.
+fn spawn_echo_extension(url: String) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut ws = None;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok((s, _)) = connect(&url) {
+                ws = Some(s);
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let mut ws = ws.expect("fake extension could not connect");
+        ws.send(Message::Text(
+            json!({"type":"hello","role":"extension"}).to_string(),
+        ))
+        .unwrap();
+        loop {
+            match ws.read() {
+                Ok(Message::Text(t)) => {
+                    let v: Value = serde_json::from_str(&t).unwrap();
+                    if v.get("type").and_then(Value::as_str) == Some("call") {
+                        let id = v.get("id").and_then(Value::as_str).unwrap_or("");
+                        let reply = json!({
+                            "type":"result","id":id,"ok":true,
+                            "data":{"echo": v.get("path"), "got": v.get("params")}
+                        });
+                        ws.send(Message::Text(reply.to_string())).unwrap();
+                        break;
+                    }
+                }
+                Ok(Message::Close(_)) | Err(_) => break,
+                _ => {}
+            }
+        }
+    })
+}
+
+#[test]
+fn add_to_inbox_requires_yes() {
+    // The --yes gate fails before any bridge call, so no daemon is needed.
+    let exe = env!("CARGO_BIN_EXE_hiver");
+    let output = Command::new(exe)
+        .args(["conversations", "add-to-inbox", "19abc", "--to", "5007"])
+        .env("HIVER_API_KEY", "test")
+        .env("HIVER_BRIDGE_URL", "ws://127.0.0.1:1")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn hiver");
+    let env: Value = serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim()).unwrap();
+    assert_eq!(env["ok"], false);
+    assert_eq!(env["error"]["kind"], "user_error");
+    assert!(env["error"]["message"].as_str().unwrap().contains("--yes"));
+}
+
+#[test]
+fn add_to_inbox_routes_to_sm_add_path() {
+    let port = free_port();
+    let _daemon = start_daemon(port);
+    let url = format!("ws://127.0.0.1:{port}");
+    let ext = spawn_echo_extension(url.clone());
+    thread::sleep(Duration::from_millis(400));
+
+    let exe = env!("CARGO_BIN_EXE_hiver");
+    let output = Command::new(exe)
+        .args([
+            "conversations",
+            "add-to-inbox",
+            "19f1794932576747",
+            "--to",
+            "5007",
+            "--yes",
+        ])
+        .env("HIVER_BRIDGE_URL", &url)
+        .env("HIVER_API_KEY", "test")
+        .stdin(Stdio::null())
+        .output()
+        .expect("spawn hiver");
+    let env: Value = serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim())
+        .unwrap_or_else(|e| panic!("not an envelope: {e}"));
+    assert_eq!(env["ok"], true, "envelope: {env}");
+    assert_eq!(
+        env["result"]["echo"],
+        "/sm/5007/threads/19f1794932576747/add"
+    );
+    assert_eq!(env["result"]["got"]["fromprevpane"], 0);
+    ext.join().unwrap();
+}

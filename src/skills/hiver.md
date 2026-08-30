@@ -74,13 +74,24 @@ capped by `--max-items`, default 500).
 
 ## Internal endpoints via the bridge (EXPERIMENTAL)
 
-Notes and the activity feed are NOT in the public API — they need the
-browser session. `hiver notes list <id>` reaches them through the local
-`hiver bridge` daemon + the companion Chrome extension (see README). It
-returns `{items: [{kind: note|event, ...}]}`. Prerequisites: `hiver bridge`
-running, the extension loaded, a Hiver Gmail tab open. `hiver ext call
-<METHOD> <PATH>` is the generic internal escape hatch. Undocumented/
-unsupported — prefer the public API whenever a capability exists there.
+Some capabilities are NOT in the public API — they need the browser
+session, reached through the local `hiver bridge` daemon + the companion
+Chrome extension (see README). Prerequisites for all of them: `hiver bridge`
+running, the extension loaded, a Hiver Gmail tab open.
+
+    hiver notes list <id> | notes add <id> <text>        # internal notes + activity
+    hiver conversations follow|unfollow <id>
+    hiver conversations add-to-inbox <gmail_thread_id> --to <inbox_id> --yes
+    hiver conversations remove-from-inbox <gmail_thread_id> --from <inbox_id> --yes
+    hiver conversations move <gmail_thread_id> --to <inbox_id> [--from <inbox_id>] --yes
+    hiver ext call <METHOD> <PATH>                       # generic internal escape hatch
+
+`add-to-inbox` makes a Gmail conversation appear in a shared inbox it isn't
+in yet (the public API has NO add/move operation — verified). It writes to a
+SHARED inbox (visible to the whole team), so `--yes` is required. The
+argument is the Gmail THREAD id (hex); the thread must live in the mailbox
+of the browser's logged-in Hiver user. Undocumented/unsupported — prefer the
+public API whenever a capability exists there.
 
 ## Hard constraints — read this
 
