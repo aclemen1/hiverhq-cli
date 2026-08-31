@@ -335,7 +335,10 @@ pub const ACTIONS: &[ActionSpec] = &[
                       public API has no such operation. The argument is the Gmail THREAD id \
                       (hex, e.g. from the Gmail URL or `conversations list`.gmail_thread_id); \
                       the thread must live in the mailbox of the browser's logged-in Hiver user. \
-                      This is a SHARED-INBOX write visible to the whole team: requires --yes.",
+                      This is a SHARED-INBOX write visible to the whole team: requires --yes. \
+                      After the add, the conversation is addressable by the returned \
+                      `conversation_id` (its Hiver id) — NOT by the input thread id, which is \
+                      re-scoped in the target inbox and 404s on `get`.",
         params: &[
             ParamSpec {
                 name: "gmail_thread_id",
@@ -366,7 +369,7 @@ pub const ACTIONS: &[ActionSpec] = &[
             cmd: "hiver conversations add-to-inbox 19f1794932576747 --to 5007 --yes",
             explanation: "Add a thread to inbox 5007 (bridge must be running).",
         }],
-        returns: "The internal add result (with the new Hiver conversation id)",
+        returns: "{action: added, inbox_id, conversation_id (Hiver id, addressable), addressable_via, note, raw}",
         errors: &[
             ErrorSpec {
                 kind: "user_error",
@@ -476,7 +479,7 @@ pub const ACTIONS: &[ActionSpec] = &[
             cmd: "hiver conversations move 19f1794932576747 --to 5007 --from 4789 --yes",
             explanation: "Move a thread from inbox 4789 to 5007.",
         }],
-        returns: "{moved, to, from, add, remove?}",
+        returns: "{moved, to, from, conversation_id (Hiver id, addressable), addressable_via, note, add, remove?}",
         errors: &[
             ErrorSpec {
                 kind: "user_error",
@@ -613,6 +616,45 @@ pub fn sm_thread_body() -> Value {
     json!({ "fromprevpane": 0, "cv_view_on": 1, "email": "" })
 }
 
+/// The Hiver conversation id from an add/remove response — the id the
+/// conversation is addressable by afterwards (`gmailunit_id`, top-level or
+/// under refresh_thread_data). The INPUT Gmail thread id is re-scoped per
+/// the target inbox's source user and 404s on `conversations get`.
+pub fn hiver_conv_id(data: &Value) -> Option<String> {
+    let v = data.get("gmailunit_id").cloned().or_else(|| {
+        data.get("refresh_thread_data")
+            .and_then(|r| r.get("gmailunit_id"))
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .cloned()
+    })?;
+    match v {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s) => Some(s),
+        _ => None,
+    }
+}
+
+const RESCOPE_NOTE: &str = "Address the conversation by conversation_id (its Hiver id). The \
+    input Gmail thread id is re-scoped in the target inbox and returns 404 on `conversations get`; \
+    the true witness of a successful move is the inbox's Gmail labels.";
+
+/// Wrap an add/remove bridge response with the addressable Hiver id + guidance.
+fn membership_result(inbox_id: &str, action: &str, data: Value) -> Value {
+    let cid = hiver_conv_id(&data);
+    let addressable = cid
+        .as_ref()
+        .map(|c| format!("hiver conversations get {c} --inbox {inbox_id}"));
+    json!({
+        "action": action,
+        "inbox_id": inbox_id,
+        "conversation_id": cid,
+        "addressable_via": addressable,
+        "note": RESCOPE_NOTE,
+        "raw": data,
+    })
+}
+
 /// Confirmation gate for shared-inbox writes (visible to the whole team).
 fn require_yes(yes: bool, action: &str) -> Result<(), CliError> {
     if yes {
@@ -724,7 +766,7 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
                 format!("/sm/{to}/threads/{gmail_thread_id}/add"),
                 sm_thread_body(),
             )?;
-            return Ok(Reply::Wrapped(Some(data)));
+            return Ok(Reply::Wrapped(Some(membership_result(to, "added", data))));
         }
         ConversationsCmd::RemoveFromInbox {
             gmail_thread_id,
@@ -737,7 +779,9 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
                 format!("/sm/{from}/threads/{gmail_thread_id}/remove"),
                 sm_thread_body(),
             )?;
-            return Ok(Reply::Wrapped(Some(data)));
+            return Ok(Reply::Wrapped(Some(membership_result(
+                from, "removed", data,
+            ))));
         }
         ConversationsCmd::Move {
             gmail_thread_id,
@@ -751,6 +795,10 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
                 format!("/sm/{to}/threads/{gmail_thread_id}/add"),
                 sm_thread_body(),
             )?;
+            let conversation_id = hiver_conv_id(&add);
+            let addressable = conversation_id
+                .as_ref()
+                .map(|c| format!("hiver conversations get {c} --inbox {to}"));
             let remove = match from {
                 Some(from) => Some(bridge_call(
                     "POST",
@@ -760,7 +808,14 @@ pub fn run(cmd: &ConversationsCmd, ctx: &Ctx) -> Result<Reply, CliError> {
                 None => None,
             };
             return Ok(Reply::Wrapped(Some(json!({
-                "moved": true, "to": to, "from": from, "add": add, "remove": remove,
+                "moved": true,
+                "to": to,
+                "from": from,
+                "conversation_id": conversation_id,
+                "addressable_via": addressable,
+                "note": RESCOPE_NOTE,
+                "add": add,
+                "remove": remove,
             }))));
         }
         _ => {}
@@ -898,6 +953,35 @@ mod tests {
             follow_body("572048423", "19f17949"),
             json!({ "gmailunit_id": 572048423, "g_threadid": "19f17949", "email": "" })
         );
+    }
+
+    #[test]
+    fn hiver_conv_id_from_top_level_and_nested() {
+        assert_eq!(
+            hiver_conv_id(&json!({ "gmailunit_id": 590414742 })).as_deref(),
+            Some("590414742")
+        );
+        assert_eq!(
+            hiver_conv_id(&json!({ "refresh_thread_data": { "gmailunit_id": [590414742] } }))
+                .as_deref(),
+            Some("590414742")
+        );
+        assert!(hiver_conv_id(&json!({ "nope": 1 })).is_none());
+    }
+
+    #[test]
+    fn membership_result_surfaces_addressable_id() {
+        let data =
+            json!({ "gmailunit_id": 590414742, "refresh_thread_data": { "is_shared": true } });
+        let v = membership_result("5007", "added", data);
+        assert_eq!(v["action"], "added");
+        assert_eq!(v["inbox_id"], "5007");
+        assert_eq!(v["conversation_id"], "590414742");
+        assert_eq!(
+            v["addressable_via"],
+            "hiver conversations get 590414742 --inbox 5007"
+        );
+        assert!(v["raw"]["gmailunit_id"] == 590414742);
     }
 
     #[test]

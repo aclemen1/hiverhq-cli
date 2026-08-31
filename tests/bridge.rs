@@ -227,10 +227,13 @@ fn add_to_inbox_routes_to_sm_add_path() {
     let env: Value = serde_json::from_str(String::from_utf8_lossy(&output.stdout).trim())
         .unwrap_or_else(|e| panic!("not an envelope: {e}"));
     assert_eq!(env["ok"], true, "envelope: {env}");
+    // add-to-inbox wraps the bridge response: {action, inbox_id, ..., raw}.
+    assert_eq!(env["result"]["action"], "added");
+    assert_eq!(env["result"]["inbox_id"], "5007");
     assert_eq!(
-        env["result"]["echo"],
+        env["result"]["raw"]["echo"],
         "/sm/5007/threads/19f1794932576747/add"
     );
-    assert_eq!(env["result"]["got"]["fromprevpane"], 0);
+    assert_eq!(env["result"]["raw"]["got"]["fromprevpane"], 0);
     ext.join().unwrap();
 }

@@ -90,8 +90,16 @@ running, the extension loaded, a Hiver Gmail tab open.
 in yet (the public API has NO add/move operation — verified). It writes to a
 SHARED inbox (visible to the whole team), so `--yes` is required. The
 argument is the Gmail THREAD id (hex); the thread must live in the mailbox
-of the browser's logged-in Hiver user. Undocumented/unsupported — prefer the
-public API whenever a capability exists there.
+of the browser's logged-in Hiver user.
+
+WITNESS OF A SUCCESSFUL MOVE = the inbox's Gmail labels (and the Hiver UI),
+NOT the API. `move`/`add-to-inbox` return a `conversation_id` (the Hiver id):
+address the moved conversation by THAT, e.g. `conversations get
+<conversation_id> --inbox <to>`. `conversations get` with the INPUT Gmail
+thread id returns 404 — permanently, not a lag — because thread ids are
+re-scoped to the target inbox's source user. A 404 there does NOT mean the
+move failed. Undocumented/unsupported — prefer the public API whenever a
+capability exists there.
 
 ## Hard constraints — read this
 
